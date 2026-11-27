@@ -1055,11 +1055,73 @@ func TestCreateHorizontalPodAutoscalerV1(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "create with cpu percentage from CPU input",
+			options: &AutoscaleOptions{
+				Name: "cpu-percent-hpa",
+				Max:  10,
+				Min:  2,
+				CPU:  "70%",
+			},
+			refName: "deployment-5",
+			mapping: &meta.RESTMapping{
+				GroupVersionKind: schema.GroupVersionKind{
+					Group:   "apps",
+					Version: "v1",
+					Kind:    "Deployment",
+				},
+			},
+			expectedHPAV1: &autoscalingv1.HorizontalPodAutoscaler{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "cpu-percent-hpa",
+				},
+				Spec: autoscalingv1.HorizontalPodAutoscalerSpec{
+					ScaleTargetRef: autoscalingv1.CrossVersionObjectReference{
+						APIVersion: "apps/v1",
+						Kind:       "Deployment",
+						Name:       "deployment-5",
+					},
+					MinReplicas:                    ptr.To(int32(2)),
+					MaxReplicas:                    int32(10),
+					TargetCPUUtilizationPercentage: ptr.To(int32(70)),
+				},
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			hpa := tc.options.createHorizontalPodAutoscalerV1(tc.refName, tc.mapping)
 			assert.Equal(t, tc.expectedHPAV1, hpa)
 		})
+	}
+}
+
+func TestCanCreateHPAV1(t *testing.T) {
+	options := &AutoscaleOptions{
+		CPU:        "",
+		CPUPercent: -1,
+		Memory:     "",
+	}
+
+	ok, err := options.canCreateHPAV1()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if !ok {
+		t.Fatal("expected v1 fallback to be allowed when CPU is not set")
+	}
+	// Memory input should prevent v1 fallback when CPU is not set.
+	options.Memory = "100Mi"
+
+	ok, err = options.canCreateHPAV1()
+
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+
+	if ok {
+		t.Fatal("expected v1 fallback to be disallowed when memory is set")
 	}
 }

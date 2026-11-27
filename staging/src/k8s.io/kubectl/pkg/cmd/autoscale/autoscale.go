@@ -258,10 +258,13 @@ func (o *AutoscaleOptions) Run() error {
 		if err = o.handleHPA(hpaV2); err != nil {
 			klog.V(1).Infof("Encountered an error with the autoscaling/v2 HorizontalPodAutoscaler: %v. "+
 				"Falling back to try the autoscaling/v1 HorizontalPodAutoscaler", err)
+
 			// check if the HPA can be created using v1 API.
-			if ok, err := o.canCreateHPAV1(); !ok {
-				return fmt.Errorf("failed to create autoscaling/v2 HPA and the configuration is incompatible with autoscaling/v1: %w", err)
+			canCreateV1, _ := o.canCreateHPAV1()
+			if !canCreateV1 {
+				return err
 			}
+
 			hpaV1 := o.createHorizontalPodAutoscalerV1(info.Name, mapping)
 			if err := o.handleHPA(hpaV1); err != nil {
 				return err
@@ -280,9 +283,12 @@ func (o *AutoscaleOptions) Run() error {
 }
 
 func (o *AutoscaleOptions) canCreateHPAV1() (bool, error) {
-	// Allow fallback to v1 HPA only if:
-	// 1. CPUPercent is set and Memory is not set.
-	// 2. Or, Memory is not set and the metric type is UtilizationMetricType.
+// Allow fallback to v1 HPA only when memory is not set and the CPU target
+// can be represented by autoscaling/v1. An unset CPU target is also supported.
+	if o.CPU == "" {
+		return o.Memory == "", nil
+	}
+
 	_, _, metricsType, err := parseResourceInput(o.CPU, corev1.ResourceCPU)
 	if err != nil {
 		return false, err
@@ -469,7 +475,12 @@ func (o *AutoscaleOptions) createHorizontalPodAutoscalerV1(refName string, mappi
 		v := int32(o.Min)
 		scaler.Spec.MinReplicas = &v
 	}
-	if o.CPUPercent >= 0 {
+	if o.CPU != "" {
+		_, value, metricsType, err := parseResourceInput(o.CPU, corev1.ResourceCPU)
+		if err == nil && metricsType == autoscalingv2.UtilizationMetricType {
+			scaler.Spec.TargetCPUUtilizationPercentage = &value
+		}
+	} else if o.CPUPercent >= 0 {
 		c := int32(o.CPUPercent)
 		scaler.Spec.TargetCPUUtilizationPercentage = &c
 	}
